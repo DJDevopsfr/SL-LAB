@@ -1,0 +1,178 @@
+{
+    "AWSTemplateFormatVersion": "2010-09-09",
+    "Description": "AWS us-east-1 lab - EC2 detailed monitoring, SNS notification and native CloudWatch stop action",
+    "Parameters": {
+        "SubnetId": {
+            "Type": "AWS::EC2::Subnet::Id"
+        },
+        "KeyName": {
+            "Type": "AWS::EC2::KeyPair::KeyName",
+            "Description": "Existing EC2 key pair"
+        },
+        "InstanceType": {
+            "Type": "String",
+            "Default": "t2.small",
+            "AllowedValues": [
+                "t2.micro",
+                "t2.small",
+                "t2.medium",
+                "t2.large"
+            ]
+        },
+        "SecurityGroupIds": {
+            "Type": "List<AWS::EC2::SecurityGroup::Id>",
+            "Description": "Select existing security groups in the same VPC as the subnet"
+        },
+        "InstanceProfileName": {
+            "Type": "String",
+            "Default": "XXXX",
+            "Description": "Select an existing IAM instance profile with SSM permissions. Add other existing profile names to AllowedValues if needed.",
+            "AllowedValues": [
+                "XXXXX"
+            ]
+        },
+        "AmiId": {
+            "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+            "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+        },
+        "NotificationEmail": {
+            "Type": "String",
+            "Default": "XXX@XXX"
+        }
+    },
+    "Resources": {
+        "LabInstance": {
+            "Type": "AWS::EC2::Instance",
+            "Properties": {
+                "ImageId": {
+                    "Ref": "AmiId"
+                },
+                "InstanceType": {
+                    "Ref": "InstanceType"
+                },
+                "KeyName": {
+                    "Ref": "KeyName"
+                },
+                "IamInstanceProfile": {
+                    "Ref": "InstanceProfileName"
+                },
+                "Monitoring": true,
+                "MetadataOptions": {
+                    "HttpTokens": "required"
+                },
+                "NetworkInterfaces": [
+                    {
+                        "DeviceIndex": "0",
+                        "AssociatePublicIpAddress": true,
+                        "SubnetId": {
+                            "Ref": "SubnetId"
+                        },
+                        "GroupSet": {
+                            "Ref": "SecurityGroupIds"
+                        }
+                    }
+                ],
+                "Tags": [
+                    {
+                        "Key": "Name",
+                        "Value": "EC2-Monitoring-Lab"
+                    }
+                ]
+            }
+        },
+        "AlarmTopic": {
+            "Type": "AWS::SNS::Topic",
+            "Properties": {
+                "DisplayName": "EC2 CPU Alarm"
+            }
+        },
+        "EmailSubscription": {
+            "Type": "AWS::SNS::Subscription",
+            "Properties": {
+                "Protocol": "email",
+                "Endpoint": {
+                    "Ref": "NotificationEmail"
+                },
+                "TopicArn": {
+                    "Ref": "AlarmTopic"
+                }
+            }
+        },
+        "CpuAlarm": {
+            "Type": "AWS::CloudWatch::Alarm",
+            "Properties": {
+                "AlarmDescription": "Notify and stop EC2 when average CPU exceeds 70 percent for one minute",
+                "Namespace": "AWS/EC2",
+                "MetricName": "CPUUtilization",
+                "Dimensions": [
+                    {
+                        "Name": "InstanceId",
+                        "Value": {
+                            "Ref": "LabInstance"
+                        }
+                    }
+                ],
+                "Statistic": "Average",
+                "Period": 60,
+                "EvaluationPeriods": 1,
+                "DatapointsToAlarm": 1,
+                "Threshold": 70,
+                "ComparisonOperator": "GreaterThanThreshold",
+                "TreatMissingData": "missing",
+                "ActionsEnabled": true,
+                "AlarmActions": [
+                    {
+                        "Ref": "AlarmTopic"
+                    },
+                    {
+                        "Fn::Sub": "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:stop"
+                    }
+                ]
+            }
+        }
+    },
+    "Outputs": {
+        "InstanceId": {
+            "Value": {
+                "Ref": "LabInstance"
+            }
+        },
+        "AlarmName": {
+            "Value": {
+                "Ref": "CpuAlarm"
+            }
+        },
+        "TopicArn": {
+            "Value": {
+                "Ref": "AlarmTopic"
+            }
+        }
+    },
+    "Metadata": {
+        "AWS::CloudFormation::Interface": {
+            "ParameterGroups": [
+                {
+                    "Label": {
+                        "default": "EC2 and network"
+                    },
+                    "Parameters": [
+                        "SubnetId",
+                        "SecurityGroupIds",
+                        "KeyName",
+                        "InstanceType",
+                        "AmiId"
+                    ]
+                },
+                {
+                    "Label": {
+                        "default": "IAM and notifications"
+                    },
+                    "Parameters": [
+                        "InstanceProfileName",
+                        "NotificationEmail"
+                    ]
+                }
+            ]
+        }
+    }
+}
