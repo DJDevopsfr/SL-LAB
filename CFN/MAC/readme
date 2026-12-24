@@ -1,1 +1,231 @@
+# AWS CloudFormation & CloudWatch — Automated EC2 Remediation
+
+A hands-on AWS lab demonstrating **Infrastructure as Code (IaC), Monitoring as Code, and automated remediation** using a single JSON CloudFormation template.
+
+When the average CPU utilization of an EC2 instance exceeds 70% for a one-minute evaluation period, CloudWatch triggers an Amazon SNS email notification and a native EC2 stop action. No Lambda function or PowerShell deployment script is required.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    CFN[CloudFormation JSON template] --> EC2[Amazon EC2 - Amazon Linux 2023]
+    CFN --> Alarm[CloudWatch metric alarm]
+    CFN --> SNS[Amazon SNS topic and subscription]
+    Existing[Existing subnet, security groups, key pair and IAM profile] --> EC2
+    EC2 -->|CPUUtilization every 60 seconds| Alarm
+    Alarm -->|ALARM| SNS
+    SNS --> Email[Email notification]
+    Alarm -->|Native EC2 stop action| EC2
+    SSM[AWS Systems Manager] -->|Optional CPU stress test| EC2
+```
+
+## Features
+
+- Target deployment region: `us-east-1` (N. Virginia).
+- Amazon Linux 2023 AMI resolved dynamically through an AWS Systems Manager public parameter.
+- Configurable EC2 instance type, with `t2.small` as the default.
+- Reuse of existing networking and IAM resources.
+- Public IPv4 assignment enabled; IMDSv2 required.
+- EC2 detailed monitoring and a classic CloudWatch metric alarm.
+- SNS email notification and native EC2 stop action.
+- CloudFormation parameter groups for a clearer deployment form.
+
+## Repository structure
+
+```text
+.
+├── README.md
+└── cloudwatch-lab-final.json
+```
+
+Rename the supplied `cloudwatch-lab-final(2).json` to `cloudwatch-lab-final.json` when adding it to the repository, or adjust the commands below to match its actual filename.
+
+## Prerequisites
+
+- An AWS account with permissions to deploy EC2, CloudFormation, CloudWatch and SNS resources, pass the selected IAM role (`iam:PassRole`), and resolve the public SSM AMI parameter.
+- Permission to create the CloudWatch EC2 action service-linked role if it does not already exist.
+- An existing subnet with an Internet Gateway route for the public IPv4 connectivity used in this lab, or another working path to the required AWS service endpoints.
+- Existing security groups in the same VPC as the subnet. Allow outbound HTTPS (TCP 443); no inbound SSH or HTTP is required for SSM administration. Avoid unrestricted inbound access.
+- An existing EC2 key pair in `us-east-1`.
+- An existing IAM instance profile with an EC2-trusted role and the `AmazonSSMManagedInstanceCore` policy for SSM-based testing.
+- A valid email address for SNS notifications.
+- AWS CLI configured with credentials (optional, for command-line deployment).
+
+## Template parameters
+
+| Parameter | Type | Default / purpose |
+| --- | --- | --- |
+| `SubnetId` | `AWS::EC2::Subnet::Id` | Select an existing subnet |
+| `SecurityGroupIds` | `List<AWS::EC2::SecurityGroup::Id>` | Select existing security groups |
+| `KeyName` | `AWS::EC2::KeyPair::KeyName` | Select an existing key pair |
+| `InstanceType` | `String` | `t2.small`; allowed: `t2.micro`, `t2.small`, `t2.medium`, `t2.large` |
+| `InstanceProfileName` | `String` | Existing IAM instance profile; static allowed values |
+| `AmiId` | `AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>` | `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` |
+| `NotificationEmail` | `String` | SNS email recipient |
+
+### Configure placeholders before deployment
+
+The published template contains anonymized placeholders. Replace the IAM profile `Default` and `AllowedValues` with actual existing profile names. The default must be included in the allowed values. For example:
+
+```json
+"InstanceProfileName": {
+    "Type": "String",
+    "Default": "MyExistingInstanceProfile",
+    "AllowedValues": ["MyExistingInstanceProfile"],
+    "Description": "Select an existing IAM instance profile with SSM permissions"
+}
+```
+
+Replace `XXX@XXX` with a valid email address or override it during deployment. Do not commit personal email addresses or credentials to a public repository.
+
+CloudFormation supports dynamic selection of existing subnets, security groups and key pairs, but not IAM instance profiles. The IAM dropdown is a static list defined by `AllowedValues`.
+
+## CloudWatch alarm configuration
+
+| Setting | Value |
+| --- | --- |
+| Alarm type | Classic metric alarm |
+| Namespace | `AWS/EC2` |
+| Metric | `CPUUtilization` |
+| Dimension | `InstanceId` (deployed EC2 instance) |
+| Statistic | Average |
+| Period | 60 seconds |
+| Evaluation periods | 1 |
+| Datapoints to alarm | 1 |
+| Threshold type | Static |
+| Threshold | Greater than 70% |
+| Missing data treatment | `missing` |
+| Trigger | `ALARM` |
+| Actions | SNS notification and EC2 stop |
+
+The native stop action is defined as:
+
+```json
+"Fn::Sub": "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:stop"
+```
+
+This removes the need for a separate Lambda function. Detailed monitoring (`Monitoring: true`) provides one-minute CPU metrics.
+
+## Deployment
+
+### AWS Management Console
+
+1. Open CloudFormation in `us-east-1`.
+2. Select **Create stack → With new resources** and upload the JSON template.
+3. Enter a stack name, such as `lab-cloudwatch-monitoring`.
+4. Select the existing subnet, security groups, key pair and IAM instance profile.
+5. Choose the instance type and enter a valid notification email.
+6. Review and submit the stack. Wait for `CREATE_COMPLETE`.
+7. Open the SNS confirmation email and confirm the subscription before testing.
+
+### AWS CLI (optional)
+
+Validate the template after correcting the placeholders:
+
+```bash
+aws cloudformation validate-template \
+  --template-body file://cloudwatch-lab-final.json \
+  --region us-east-1
+```
+
+Deploy using your own resource identifiers and profile name:
+
+```bash
+aws cloudformation create-stack \
+  --stack-name lab-cloudwatch-monitoring \
+  --template-body file://cloudwatch-lab-final.json \
+  --parameters \
+    ParameterKey=SubnetId,ParameterValue=subnet-EXAMPLE \
+    ParameterKey=SecurityGroupIds,ParameterValue=sg-EXAMPLE \
+    ParameterKey=KeyName,ParameterValue=my-key \
+    ParameterKey=InstanceProfileName,ParameterValue=MyExistingInstanceProfile \
+    ParameterKey=NotificationEmail,ParameterValue=you@example.com \
+  --region us-east-1
+
+aws cloudformation wait stack-create-complete \
+  --stack-name lab-cloudwatch-monitoring --region us-east-1
+```
+
+## Test the automated remediation
+
+> **Warning:** This test deliberately stops the EC2 instance. Use a dedicated, non-production instance with no critical workloads.
+
+1. Confirm the SNS subscription and verify the alarm is enabled.
+2. In Systems Manager, verify that the instance is an online managed node.
+3. Open **Systems Manager → Run Command** and select `AWSFIS-Run-CPU-Stress`.
+4. Select only `EC2-Monitoring-Lab` as the target. Configure a CPU load of 100% for approximately 300 seconds, using all available CPUs where supported by the document. Check the document parameters and prerequisites before running it.
+5. Monitor the CPUUtilization metric, alarm history and EC2 instance state.
+
+Alternatively, use SSM Session Manager and run a bounded Linux CPU stress test without installing packages:
+
+```bash
+for i in $(seq 1 $(nproc)); do
+    timeout 300s yes > /dev/null &
+done
+wait
+```
+
+The session may disconnect when CloudWatch stops the instance. T2 CPU credit availability can affect the achieved load.
+
+### Expected results
+
+| Check | Expected outcome |
+| --- | --- |
+| CloudFormation stack | `CREATE_COMPLETE` |
+| SNS subscription | Confirmed |
+| CPU utilization | Above 70% for an evaluated one-minute period |
+| CloudWatch alarm | Transition to `ALARM` |
+| SNS notification | Email received |
+| EC2 state | `stopping` then `stopped` |
+| Alarm history | Both actions recorded |
+
+After the instance stops, CPU metrics may cease and the alarm may eventually transition to `INSUFFICIENT_DATA`. These are expected results, not a claim that the lab has been executed successfully.
+
+## Troubleshooting
+
+| Issue | What to check |
+| --- | --- |
+| IAM parameter validation fails | Default matches an entry in `AllowedValues`; profile exists |
+| EC2 not listed in Run Command | Region, associated IAM profile, SSM Agent, outbound HTTPS, DNS and subnet connectivity |
+| CPU remains below threshold | T2 CPU credits, stress duration and number of CPUs targeted |
+| No SNS email | Subscription confirmed, correct recipient and alarm history |
+| EC2 does not stop | Alarm actions enabled, correct instance dimension and CloudWatch service-linked role |
+
+## Stack outputs
+
+| Output | Description |
+| --- | --- |
+| `InstanceId` | ID of the deployed EC2 instance |
+| `AlarmName` | CloudWatch alarm name |
+| `TopicArn` | SNS topic ARN |
+
+## Cleanup and costs
+
+Delete the stack after completing the lab:
+
+```bash
+aws cloudformation delete-stack \
+  --stack-name lab-cloudwatch-monitoring --region us-east-1
+
+aws cloudformation wait stack-delete-complete \
+  --stack-name lab-cloudwatch-monitoring --region us-east-1
+```
+
+CloudFormation removes the resources created by the stack, while existing subnets, security groups, key pairs and IAM profiles are retained. EC2, EBS, public IPv4, detailed monitoring, alarms and SNS may incur charges. Stopping EC2 alone does not eliminate all charges.
+
+## Security and production considerations
+
+This lab intentionally uses a short evaluation window and an aggressive stop action for demonstration purposes. In production, consider longer evaluation periods, workload criticality, least-privilege IAM, private connectivity and less disruptive remediation strategies. A public IPv4 address does not require public inbound access; keep security group rules restrictive.
+
+## References
+
+- [AWS CloudFormation EC2 instance](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ec2-instance.html)
+- [AWS CloudFormation CloudWatch alarm](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-cloudwatch-alarm.html)
+- [CloudWatch EC2 alarm actions](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/UsingAlarmActions.html)
+- [EC2 detailed monitoring](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-cloudwatch-new.html)
+- [AWS Systems Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/what-is-systems-manager.html)
+
+---
+
+**Deploy. Monitor. Detect. Act.**
 
