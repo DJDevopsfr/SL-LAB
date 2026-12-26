@@ -1,0 +1,35 @@
+# Credentials and private keys
+*.pem
+*.key
+.ssh/
+.aws/
+.env
+.env.*
+
+# Ansible
+inventory.local.ini
+inventory.local.yml
+*.retry
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+tfplan
+crash.log
+.terraform.tfstate.lock.info
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# VS Code
+.vscode/
+
+# Windows
+Thumbs.db
+Desktop.ini
