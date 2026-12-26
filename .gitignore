@@ -9,7 +9,7 @@
 # Ansible
 inventory.local.ini
 inventory.local.yml
-Ansible.local.cfg
+ansible.local.cfg
 *.retry
 
 # Terraform
