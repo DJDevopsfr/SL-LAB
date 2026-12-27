@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-INVENTORY="inventory.ini"
+INVENTORY="inventory.local.ini"
 CONFIG_SRC="./my_custom_mariadb.cnf"   # Path to your local config file
 CONFIG_DEST="/etc/my.cnf.d/custom.cnf" # Destination on EC2
 DB_GROUP="db_servers"

@@ -1,4 +1,4 @@
 #!/bin/sh
 
-ansible-playbook -i inventory.ini site.yml
+ansible-playbook -i inventory.local.ini site.yml
 
